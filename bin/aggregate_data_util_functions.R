@@ -114,10 +114,37 @@ aggregate_fragment_stats_post_qc = function(read_stats_df){
 }
 
 
+#' Copy the per-sample result files the aggregation needs from a local
+#' (non-S3) results directory, keeping the same layout `aws s3 cp --recursive`
+#' would produce: <local_path>/<sample>/{ninjaMap,Stats,Logs}/<file>.
+copy_local_results = function(local_path, src_path){
+  src_path = path_abs(src_path)
+  if (! dir.exists(src_path)) stop("Results directory not found: ", src_path)
+  wanted = paste("/ninjaMap/[^/]*\\.ninjaMap\\.abundance\\.csv$",
+                 "/Stats/read_accounting\\.csv$",
+                 "/ninjaMap/[^/]*\\.ninjaMap\\.read_stats\\.csv$",
+                 "/Logs/[^/]*_Contaminants_stats\\.csv$", sep = "|")
+  files = dir_ls(src_path, recurse = TRUE, type = "file", regexp = wanted)
+  # ignore anything inside a previously published aggregation
+  files = files[!grepl("/aggregated_ninjamap_results/", files, fixed = TRUE)]
+  if (length(files) == 0) stop("No NinjaMap result files found under ", src_path)
+  for (f in files){
+    dest = path(local_path, path_rel(f, src_path))
+    dir_create(path_dir(dest))
+    file_copy(f, dest, overwrite = TRUE)
+  }
+  message("Copied ", length(files), " result files from ", src_path)
+}
+
 download_from_s3 = function(local_path, s3_path,debug = FALSE){
   # check if local path exists; if not create it.
   if (! dir.exists(local_path)){
     dir.create(local_path, recursive = TRUE, mode = "0777")
+  }
+
+  # output_path is a local directory (e.g. Sherlock $SCRATCH): copy, don't use aws.
+  if (! grepl("^s3://", s3_path)){
+    return(invisible(copy_local_results(local_path, s3_path)))
   }
 
   debug_val = TRUE

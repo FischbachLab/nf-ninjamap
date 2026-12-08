@@ -1,18 +1,14 @@
 /*
- * Run NinjaMap  16 128 fischbachlab/nf-ninjamap:20220726210531
+ * Run NinjaMap
  */
 process ninjaMap_abundance {
     tag "$sample"
     container  params.container
-    cpus  { 8 * task.attempt }        //48 { 32 * task.attempt }
-    memory  { 32.GB * task.attempt }  // 250.GB     // 380 { 250.GB * task.attempt }
+    label 'ninja'
 
-    errorStrategy 'retry'  //{ task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 2
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${sample}", mode:'copy'
-    //publishDir "${params.output_path}/${params.db}/${params.project}/${sample}/", mode:'copy', pattern: "ninjaMap/*.ninjaMap.votes.csv.gz"
-    //publishDir "${params.output_path}/${params.db}/${params.project}/${sample}/debug/", mode:'copy', pattern: "*.csv"
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${sample}" }, mode:'copy'
+    //publishDir path: { "${params.output_path}/${params.db}/${params.project}/${sample}/" }, mode:'copy', pattern: "ninjaMap/*.ninjaMap.votes.csv.gz"
+    //publishDir path: { "${params.output_path}/${params.db}/${params.project}/${sample}/debug/" }, mode:'copy', pattern: "*.csv"
 
     input:
     tuple val(sample), path(bam), path(bai)
@@ -31,7 +27,7 @@ process ninjaMap_abundance {
 
     """
     export sampleRate="${params.sampleRate}"
-    export coreNum="${params.coreNum}"
+    export coreNum="${task.cpus}"
     export memPerCore="${params.memPerCore}"
     export coverage="${params.coverage}"
     export REFDBNAME="${params.db_prefix}"
@@ -43,35 +39,34 @@ process ninjaMap_abundance {
     export singular_vote="${params.min_singular_vote}"
     export mask_bed="${mask_option}"
     export OUTPUT_PREFIX="${sample}"
+    export ninjaAudit="${params.ninja_audit.toString().toLowerCase() != 'false'}"
     bash ninjaMap.sh $bam $bai
     """
 }
 
 /*
- * Run NinjaMap  16 128 fischbachlab/nf-ninjamap:20220726210531
+ * General (unfiltered) per-genome coverage from the full alignment
  */
 process ninjaMap_coverage_general {
     tag "$SAMPLE_NAME"
     container  params.container
-    cpus  8        
-    memory 16.GB  
+    label 'coverage'
 
-    errorStrategy 'retry'  //{ task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 2
-    
-    //publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/debug/", mode:'copy'
+    //publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/debug/" }, mode:'copy'
 
     input:
     tuple val(SAMPLE_NAME), path(bam), path(bai)
     path (REF)
+    // Precomputed once by prepare_reference instead of per sample.
+    tuple path(ninja_genomes), path(genome_list)
 
     output:
     tuple val(SAMPLE_NAME), path("${SAMPLE_NAME}_summary_coverage.tsv"), emit: coverage
 
     script:
     """
-    coverage.sh $SAMPLE_NAME $bam $bai $REF
-   
+    export coreNum="${task.cpus}"
+    coverage.sh $SAMPLE_NAME $bam $bai $REF $ninja_genomes $genome_list
     """
 }
 
@@ -79,13 +74,9 @@ process ninjaMap_merge_abundance_table{
 
     tag "$SAMPLE_NAME"
     container  params.container
-    cpus  2       
-    memory 4.GB  
+    label 'tiny'
 
-    errorStrategy 'retry'  //{ task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 2
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap", mode:'copy'
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap" }, mode:'copy'
 
     input:
     // NO optional input file

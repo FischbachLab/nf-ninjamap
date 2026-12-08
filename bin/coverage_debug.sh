@@ -17,13 +17,13 @@ GENOME_COV_OUTPUT="."
 
 if [ ${coverage} -eq 1 ]; then
     echo "Compute Singular coverage and depth"
-    coreN=$(grep -c ^processor /proc/cpuinfo)
+    coreN="${coreNum:-8}"   # Batch reservation, not host /proc/cpuinfo
     samtools faidx ${REF} && cut -f1,2 ${REF}.fai > Ninja.genomes
-    cut -f1  Ninja.genomes | sed  's/_Node.*//' | sort | uniq  > DBGenomeNameList.txt
+    cut -f1  Ninja.genomes | sed  's/_Node.*//' | LC_ALL=C sort -u  > DBGenomeNameList.txt
 
 
     s="singular"
-    samtools sort -@ ${coreN} ${singular_bam} > ${SAMPLE_NAME}.singular_sorted.bam
+    samtools sort -@ ${coreN} -o ${SAMPLE_NAME}.singular_sorted.bam ${singular_bam}
     bedtools bamtobed -i ${SAMPLE_NAME}.singular_sorted.bam | cut -f1,2,3 > ${SAMPLE_NAME}.${s}.bed
     samtools index  ${SAMPLE_NAME}.singular_sorted.bam
     printf "Strain_Name\tSingular_Coverage\tSingular_Depth\tSingular_Bases\n" > ${s}_summary_depth.tsv
@@ -59,10 +59,10 @@ if [ ${coverage} -eq 1 ]; then
 
      echo "Compute Escrow coverage and depth"
      s="escrow"
-     samtools sort -@ ${coreN} ${escrow_bam} > ${SAMPLE_NAME}.escrow_sorted.bam
+     samtools sort -@ ${coreN} -o ${SAMPLE_NAME}.escrow_sorted.bam ${escrow_bam}
      bedtools bamtobed -i ${NINJA_OUTPUT}/${SAMPLE_NAME}.escrow_sorted.bam  | cut -f1,2,3 > ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed
      samtools index ${NINJA_OUTPUT}/${SAMPLE_NAME}.escrow_sorted.bam 
-     printf "Strain_Name\tEscrow_Coverage\tEscrow_Depth\tEscorw_Bases\n" > ${NINJA_OUTPUT}/${s}_summary_depth.tsv
+     printf "Strain_Name\tEscrow_Coverage\tEscrow_Depth\tEscrow_Bases\n" > ${NINJA_OUTPUT}/${s}_summary_depth.tsv
      for i in $(cat ${GENOME_COV_OUTPUT}/DBGenomeNameList.txt)
      do
          if [ $(grep -c "^$i" ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed) -eq 0 ];

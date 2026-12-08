@@ -37,7 +37,7 @@ process_debug_genome() {
     
     # Use exported variables instead of local ones to ensure they work in parallel
     local debug_dir="${NINJA_OUTPUT}/debug"
-    local coreN=$(grep -c ^processor /proc/cpuinfo)
+    local coreN="${coreNum:-8}"
     
     # Ensure the output directory exists (this needs to be done for each parallel process)
     mkdir -p "${debug_dir}/${s}"
@@ -74,22 +74,30 @@ export bedN
 ################################################################################
 
 echo "=== Starting Debug Processing ==="
-coreN=$(grep -c ^processor /proc/cpuinfo)
+# From the Batch reservation, not the host's /proc/cpuinfo. See bowtie2.sh.
+coreN="${coreNum:-8}"
 echo "Using ${coreN} cores for parallel processing"
 echo "BED line threshold: ${bedN}"
 
-samtools faidx ${REF} && cut -f1,2 ${REF}.fai > Ninja.genomes
-cut -f1  Ninja.genomes | sed  's/_Node.*//' | sort | uniq  > DBGenomeNameList.txt
+# Reuse the tables prepare_reference built once per run; fall back to building
+# them if this script is invoked standalone.
+if [ -s "${ninjaGenomes:-}" ] && [ -s "${genomeList:-}" ]; then
+    [ "${ninjaGenomes}" = "Ninja.genomes" ]     || cp "${ninjaGenomes}" Ninja.genomes
+    [ "${genomeList}" = "DBGenomeNameList.txt" ] || cp "${genomeList}" DBGenomeNameList.txt
+else
+    samtools faidx ${REF} && cut -f1,2 ${REF}.fai > Ninja.genomes
+    cut -f1 Ninja.genomes | sed 's/_Node.*//' | LC_ALL=C sort -u > DBGenomeNameList.txt
+fi
 
 echo "Compute Singular..."
 s="singular"
-samtools sort -@ ${coreN} ${singular_bam} > ${SAMPLE_NAME}.singular_sorted.bam
+samtools sort -@ ${coreN} -o ${SAMPLE_NAME}.singular_sorted.bam ${singular_bam}
 bedtools bamtobed -i ${SAMPLE_NAME}.singular_sorted.bam | cut -f1,2,3 > ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed
 samtools index  ${SAMPLE_NAME}.singular_sorted.bam
 
 echo "Compute Escrow..."
 s="escrow"
-samtools sort -@ ${coreN} ${escrow_bam} > ${SAMPLE_NAME}.escrow_sorted.bam
+samtools sort -@ ${coreN} -o ${SAMPLE_NAME}.escrow_sorted.bam ${escrow_bam}
 bedtools bamtobed -i ${NINJA_OUTPUT}/${SAMPLE_NAME}.escrow_sorted.bam  | cut -f1,2,3 > ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed
 samtools index ${NINJA_OUTPUT}/${SAMPLE_NAME}.escrow_sorted.bam 
 

@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
-import statistics
 import sys
-from collections import defaultdict
 
 import numpy as np
 import pysam
@@ -75,6 +73,14 @@ def usage():
         help='output format. Choose either "tsv" or "bam". Default is bam',
     )
     p.add_argument(
+        "-threads",
+        dest="threads",
+        action="store",
+        type=int,
+        default=1,
+        help="threads for BAM (de)compression. Default 1.",
+    )
+    p.add_argument(
         "-plot",
         dest="plot",
         action="store_true",
@@ -85,9 +91,11 @@ def usage():
     return vars(p.parse_args())
 
 
-def parse_aln_record(aln):
-    edit_dist = dict(aln.tags)["NM"]
-    query_len = aln.infer_read_length()
+def parse_aln_record(aln, query_len):
+    # get_tag() reads the one tag directly. dict(aln.tags) decoded and
+    # materialised *every* auxiliary tag into a new dict for each alignment,
+    # which with -k 200 runs once per alignment record.
+    edit_dist = aln.get_tag("NM")
 
     aln_len = aln.query_alignment_length
     # pid = (query_len - edit_dist)*100/query_len
@@ -123,40 +131,44 @@ def filter_bam(
     read_file,
     read_filter,
     plot,
+    threads=1,
 ):
     # open the BAM file for reading
-    bam_in = pysam.AlignmentFile(bamfile_name, mode="rb")
+    bam_in = pysam.AlignmentFile(bamfile_name, mode="rb", threads=threads)
     # figure out the output file handle
     if output_fmt == "tsv":
         out_file = open(output_file_name, "w")
     else:
-        out_file = pysam.AlignmentFile(output_file_name, "wb", template=bam_in)
+        out_file = pysam.AlignmentFile(
+            output_file_name, "wb", template=bam_in, threads=threads
+        )
 
     aln_kept = 0
     aln_total = 0
     # create the read filter dict
-    reads = defaultdict(int)
+    reads = set()
     if read_filter:
         with open(read_file, "r") as readFile:
             for line in readFile:
                 read, subject, read_bp = line.strip().split("\t")
-                reads[read] += 1
+                reads.add(read)
     pid_series = []
     alnLen_series = []
     # Go through the bam file, line-by-line till the end of file
     for aln in bam_in.fetch(until_eof=True):
         aln_total += 1
         # Continue until you find a read that's in the read filter
-        if read_filter and not reads[aln.query_name]:
+        if read_filter and aln.query_name not in reads:
             continue
         if not aln.has_tag("NM"):
             continue
-        if aln.infer_read_length() is None:
+        query_len = aln.infer_read_length()
+        if not query_len:
             continue
 
         # Write to appropriate output
         # if alignment matches all the minimum alignment criteria
-        aln_pid, aln_aln_len = parse_aln_record(aln)
+        aln_pid, aln_aln_len = parse_aln_record(aln, query_len)
         if acceptable_alignment(aln_pid, aln_aln_len, min_id, min_aln_len):
             aln_kept += 1
             if read_filter:
@@ -222,8 +234,8 @@ if __name__ == "__main__":
         read_file,
         read_filter,
         plot,
+        args["threads"],
     )
-    print(
-        f"Retained alignments: {aln_remaining}/{total_aln}. [~{round(aln_remaining*100/total_aln, 3)}%]"
-    )
+    pct = round(aln_remaining * 100 / total_aln, 3) if total_aln else 0.0
+    print(f"Retained alignments: {aln_remaining}/{total_aln}. [~{pct}%]")
     sys.exit(0)

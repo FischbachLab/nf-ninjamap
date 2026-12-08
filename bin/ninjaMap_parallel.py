@@ -457,6 +457,11 @@ def parser():
     p.add_argument('-mbq', dest='min_base_qual', type=int, default=20,
                    help='Accepted for compatibility; coverage is calculated downstream.')
     p.add_argument('-coverage', action='store_true', help='Write singular and escrow BAMs.')
+    p.add_argument('-no-audit', dest='no_audit', action='store_true',
+                   help='Skip the independent disk-backed voter audit. The audit '
+                        're-reads and re-parses the whole votes.csv.gz a second '
+                        'time; assign_votes() already asserts the per-read vote '
+                        'invariant inline as it writes.')
     p.add_argument('-msv', dest='min_singular_vote', type=int, default=0)
     p.add_argument('-version', action='store_true', help='Accepted for CLI compatibility.')
     return p
@@ -510,9 +515,12 @@ def main(argv=None):
         write_bams(args, prefix, reads, strains, spool)
         del reads, masked, bins
     write_tables(prefix, strains, total, perfect, counts, args.min_singular_vote)
-    logging.info('Running independent disk-backed voter audit ...')
-    if check_votes(vote_path, args.tmpdir):
-        raise RuntimeError('Independent voter audit detected inconsistent votes')
+    if args.no_audit:
+        logging.info('Skipping the independent voter audit (-no-audit).')
+    else:
+        logging.info('Running independent disk-backed voter audit ...')
+        if check_votes(vote_path, args.tmpdir):
+            raise RuntimeError('Independent voter audit detected inconsistent votes')
     logging.info('Completed in %.2f seconds; singular=%d, escrow kept=%d, discarded=%d',
                  perf_counter() - started, counts[1], counts[3], counts[4])
 

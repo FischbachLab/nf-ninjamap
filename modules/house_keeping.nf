@@ -1,4 +1,3 @@
-import groovy.json.JsonOutput
 /*
   Save all parameters to a jason file
   https://github.com/nextflow-io/nextflow/discussions/2892
@@ -9,7 +8,7 @@ process printParams {
     container  params.container
     publishDir "${params.output_path}/${params.db}/${params.project}/pipeline_info"
 
-    errorStrategy = 'ignore'
+    errorStrategy 'ignore'
 
     output:
     path "parameters.json"
@@ -17,7 +16,7 @@ process printParams {
     script:
     """
     touch parameters.json
-    echo '${JsonOutput.toJson(params)}' > parameters.json
+    echo '${groovy.json.JsonOutput.toJson(params)}' > parameters.json
     """
 }
 

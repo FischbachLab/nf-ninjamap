@@ -6,23 +6,20 @@ process ninjaMap_contam {
 
     tag "$SAMPLE_NAME"
     container  params.container
-    cpus { 16 * task.attempt }
-    memory { 32.GB * task.attempt }
+    label 'align'
 
-    errorStrategy 'retry'   // { task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 1
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}", mode:'copy'
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}" }, mode:'copy'
 
     input:
-     // tuple val(SAMPLE_NAME), path(read1_trimmed), path(read2_trimmed), val(tReads), val(uReads)
-     tuple val(SAMPLE_NAME), path(read1_trimmed), path(read2_trimmed), path(bam), path(bai)
- 
+     tuple val(SAMPLE_NAME), path(read1_trimmed), path(read2_trimmed), path(counts), path(bam), path(bai)
+
     output:
       path "Logs/Host_Contaminants_stats.csv"
 
+    // String-compare, not truthiness: `--check_human false` arrives as the
+    // string "false", which Groovy treats as true.
     when:
-        params.check_human && params.check_mouse
+        "${params.check_human}" != 'false' || "${params.check_mouse}" != 'false'
     script:
     """
     export SAMPLE_NAME="${SAMPLE_NAME}"
@@ -30,7 +27,12 @@ process ninjaMap_contam {
     export read2="${read2_trimmed}"
     export ref="${params.ref_db_path}"
     export thres="${params.alignmentThres}"
-    
+    export coreNum="${task.cpus}"
+    export readCounts="${counts}"
+    export checkHuman="${params.check_human.toString().toLowerCase() != 'false'}"
+    export checkMouse="${params.check_mouse.toString().toLowerCase() != 'false'}"
+    export forceCheck="${params.force_contam_check.toString().toLowerCase() != 'false'}"
+
     contam.sh $bam $bai
     """
 }
@@ -40,7 +42,7 @@ process ninjaMap_contam {
 Add Singular and Escrow coverage depth to the abundance table
 #Notet that the sum of Singular and Escrow coverage coverage is often over 100%
 ################################################################
-  set to 1 if enabling the debug mode 
+  set to 1 if enabling the debug mode
   coverage must set to 1 if enabling the debug mode
   for generate singular&escrow bam files for each genome
 */
@@ -48,16 +50,9 @@ process ninjaMap_coverage_debug {
 
     tag "$SAMPLE_NAME"
     container  params.container_Bio
-    cpus { 8 * task.attempt }
-    memory { 16.GB * task.attempt }
+    label 'coverage'
 
-    errorStrategy 'retry'   // { task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 1
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap", mode:'copy'
-
-	when:
-	  //params.coverage == '1' // NOT WORKING
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap" }, mode:'copy'
 
     input:
       tuple val(SAMPLE_NAME), path(singular_bam), path(escrow_bam), path(abundance_full)
@@ -79,6 +74,7 @@ process ninjaMap_coverage_debug {
     export debug="${params.debug}"
     export coverage="${params.coverage}"
     export REF="${REF}"
+    export coreNum="${task.cpus}"
 
     export in_abundance="$abundance_full"
     export singular_bam="$singular_bam"
@@ -97,17 +93,14 @@ process ninjaMap_coverage{
 
     tag "$SAMPLE_NAME"
     container  params.container_Bio
-    cpus { 8 * task.attempt }
-    memory { 16.GB * task.attempt }
+    label 'coverage'
 
-    errorStrategy 'retry'   // { task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 1
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap", mode:'copy'
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap" }, mode:'copy'
 
     input:
       tuple val(SAMPLE_NAME), path(singular_bam), path(escrow_bam), path(abundance_full)
       path(REF)
+      tuple path(ninja_genomes), path(genome_list)
 
     output:
       tuple val(SAMPLE_NAME), path("${SAMPLE_NAME}.ninjaMap.abundance.csv"), emit: abundance
@@ -126,6 +119,10 @@ process ninjaMap_coverage{
     export in_abundance="$abundance_full"
     export singular_bam="$singular_bam"
     export escrow_bam="$escrow_bam"
+    export coreNum="${task.cpus}"
+    export memGb="${task.memory.toGiga()}"
+    export ninjaGenomes="${ninja_genomes}"
+    export genomeList="${genome_list}"
 
     coverage_parallel.sh
     """
@@ -135,26 +132,20 @@ process ninjaMap_coverage{
 Run the debug mode in parallel
 coverage must set to 1 if enabling the debug mode
 for generate singular&escrow bam files for each genome
-################################################################  
+################################################################
 */
 process ninjaMap_debug {
 
     tag "$SAMPLE_NAME"
     container  params.container_Bio
-    cpus { 8 * task.attempt }
-    memory { 16.GB * task.attempt }
+    label 'coverage'
 
-    errorStrategy 'retry'   // { task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 1
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap", mode:'copy'
-
-	when:
-	  //params.debug == '1' // NOT WORKING
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}/ninjaMap" }, mode:'copy'
 
     input:
       tuple val(SAMPLE_NAME), path(singular_bam), path(escrow_bam), path(abundance_full)
       path(REF)
+      tuple path(ninja_genomes), path(genome_list)
 
     output:
       path("debug"), optional: true
@@ -166,6 +157,9 @@ process ninjaMap_debug {
     export REF="${REF}"
     export singular_bam="$singular_bam"
     export escrow_bam="$escrow_bam"
+    export coreNum="${task.cpus}"
+    export ninjaGenomes="${ninja_genomes}"
+    export genomeList="${genome_list}"
 
     debug_parallel.sh
     """
@@ -180,13 +174,9 @@ process ninjaMap_complete{
 
     tag  params.project
     container  params.container
-    cpus {  2 * task.attempt }
-    memory { 4.GB * task.attempt }
+    label 'tiny'
 
-    errorStrategy 'retry'   // { task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 1
-
-    publishDir "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}", mode:'copy',  pattern: "job.complete"
+    publishDir path: { "${params.output_path}/${params.db}/${params.project}/${SAMPLE_NAME}" }, mode:'copy',  pattern: "job.complete"
 
     input:
         tuple val(SAMPLE_NAME), path(abundance)
@@ -198,7 +188,7 @@ process ninjaMap_complete{
     script:
     """
     date
-  
+
     printf 'NinjaMap completed\n' > job.complete
     echo "Live long and prosper" >> job.complete
     echo "Done" > "${SAMPLE_NAME}.txt"
@@ -213,22 +203,18 @@ process ninjaMap_complete{
 
     tag  params.project
     container  params.container_R
-    cpus { 2 * task.attempt }
-    memory { 8.GB * task.attempt }
-
-    errorStrategy 'retry'   // { task.exitStatus in 137..140 ? 'retry' : 'terminate' }
-    maxRetries 1
+    label 'small'
 
     publishDir "${params.output_path}/${params.db}/${params.project}", mode:'copy'
-
-    when: 
-       params.plot
 
     input:
       path "ninjamap_complete_list/*"
 
     output:
       path "aggregated_ninjamap_results/*"
+
+    when:
+       "${params.plot}" != 'false'
 
     script:
     """

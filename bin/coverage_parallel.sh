@@ -7,13 +7,10 @@ set -u
 set -o pipefail
 
 # --- Coverage Processing Script ---
-# This script handles parallel coverage calculation for singular and escrow BAM files.
-# Split from coverage_debug_parallel_2.sh for modularity.
+# Computes singular and escrow coverage/depth and merges them into the
+# abundance table.
 
 # --- Configuration & Input ---
-# These variables must be set in the environment or before calling the script.
-
-# : "${VAR:?Error message}" ensures the script fails if a variable is not set.
 : "${in_abundance:?in_abundance is not set}"
 : "${singular_bam:?singular_bam is not set}"
 : "${escrow_bam:?escrow_bam is not set}"
@@ -23,102 +20,113 @@ set -o pipefail
 NINJA_OUTPUT="."
 GENOME_COV_OUTPUT="."
 
-################################################################################
-# PARALLELIZED FUNCTION: Calculate coverage for a single genome
-# This function processes one genome and can be run in parallel
-# Arguments:
-#   $1 - genome name
-#   $2 - bed file path
-#   $3 - genomes file path
-#   $4 - output type (singular/escrow)
-################################################################################
-calculate_coverage_for_genome() {
-    local genome_name=$1
-    local bed_file=$2
-    local genomes_file=$3
-    local output_type=$4
-    
-    # Use process ID and genome name for unique temporary files
-    local tmp_bed="tmp.${genome_name}.$$.bed"
-    local tmp_genome="tmp.${genome_name}.$$.genome"
-    local tmp_bedg="tmp.${genome_name}.$$.bedg"
-    
-    # Clean up temporary files on exit
-    trap 'rm -f "${tmp_bed}" "${tmp_genome}" "${tmp_bedg}"' RETURN
+# From the Batch reservation. v3 used `grep -c ^processor /proc/cpuinfo`, which
+# inside a Batch container reports the whole host instance. GNU parallel was
+# then told to run that many jobs, so a task holding 8 vCPUs on a 64-core box
+# launched 64 concurrent bedtools/awk pipelines.
+coreNum="${coreNum:-8}"
+memGb="${memGb:-16}"
 
-    # Filter bed file for current genome
-    if [ $(grep -c "^$genome_name" "${bed_file}") -eq 0 ]; then
-        > "${tmp_bed}"
-    else
-        grep "^$genome_name" "${bed_file}" | sort | uniq | cut -f1,2,3 > "${tmp_bed}"
-    fi
-    
-    # Get genome info
-    grep "^$genome_name" "${genomes_file}" > "${tmp_genome}"
-    
-    # Run bedtools genomecov
-    bedtools genomecov -i "${tmp_bed}" -g "${tmp_genome}" -bga > "${tmp_bedg}"
-    
-    # Calculate coverage statistics
-    zero=$(awk '$4==0 {bpCountZero+=($3-$2)} END {print bpCountZero+0}' "${tmp_bedg}")
-    nonzero=$(awk '$4>0 {bpCountNonZero+=($3-$2)} END {print bpCountNonZero+0}' "${tmp_bedg}")
-    
-    if [ -z "$zero" ]; then zero=0; fi
-    if [ -z "$nonzero" ]; then nonzero=0; fi
-    
-    if [ $((zero + nonzero)) -eq 0 ]; then
-        cov_pct=0
-    else
-        cov_pct=$(bc <<< "scale=4; ($nonzero / ($zero + $nonzero))*100")
-    fi
-    
-    totalbases=$(awk '{t+=$4*($3-$2)} END {print t+0}' "${tmp_bedg}")
-    if [ $nonzero -eq 0 ] || [ $totalbases -eq 0 ]; then
-        cov_depth=0
-    else
-        cov_depth=$(bc <<< "scale=4; ($totalbases / $nonzero)")
-    fi
-    
-    # Output result
-    printf "${genome_name}\t${cov_pct}\t${cov_depth}\t${nonzero}\n"
-}
-
-# Export function for use by parallel
-export -f calculate_coverage_for_genome
-
-################################################################################
-# MAIN COVERAGE PROCESSING
-################################################################################
+sortMemMb=$(( memGb * 1024 / 2 / coreNum ))
+[ "${sortMemMb}" -lt 256 ] && sortMemMb=256
 
 echo "=== Starting Coverage Processing ==="
-coreN=$(grep -c ^processor /proc/cpuinfo)
-echo "Using ${coreN} cores for parallel processing"
+echo "Using ${coreNum} cores for parallel processing"
 
-# Prepare reference files
-samtools faidx ${REF} && cut -f1,2 ${REF}.fai > Ninja.genomes
-cut -f1 Ninja.genomes | sed 's/_Node.*//' | sort | uniq > DBGenomeNameList.txt
+# Precomputed once per run by prepare_reference. v3 re-ran `samtools faidx` on
+# the full multi-FASTA here, in ninjaMap_coverage_general and in
+# debug_parallel.sh, separately for every sample.
+NINJA_GENOMES="${ninjaGenomes:-Ninja.genomes}"
+GENOME_LIST="${genomeList:-DBGenomeNameList.txt}"
 
-echo "Processing $(wc -l < DBGenomeNameList.txt) genomes"
+if [ ! -s "${NINJA_GENOMES}" ] || [ ! -s "${GENOME_LIST}" ]; then
+    echo "Reference tables not supplied; building them locally."
+    samtools faidx ${REF}
+    cut -f1,2 ${REF}.fai > Ninja.genomes
+    cut -f1 Ninja.genomes | sed 's/_Node.*//' | sort -u > DBGenomeNameList.txt
+    NINJA_GENOMES="Ninja.genomes"
+    GENOME_LIST="DBGenomeNameList.txt"
+fi
+
+echo "Processing $(wc -l < ${GENOME_LIST}) genomes"
+
+# `sort --parallel` is GNU coreutils only; probe once rather than assume.
+if sort --parallel=2 /dev/null >/dev/null 2>&1; then
+    SORT_OPTS="-S ${sortMemMb}M --parallel=${coreNum}"
+else
+    SORT_OPTS="-S ${sortMemMb}M"
+fi
+
+################################################################################
+# Compute per-genome coverage and depth for one BED file.
+#
+# v3 ran one `calculate_coverage_for_genome` process per genome under GNU
+# parallel. Each of those did two `grep "^$genome"` scans - one over the BED file
+# (which has one line per aligned fragment, so millions of lines) and one over
+# Ninja.genomes - then spawned bedtools, three awk processes and two bc
+# processes. That is O(genomes) full scans of the BED plus ~6 process spawns per
+# genome; the per-genome fork cost alone exceeded the arithmetic.
+#
+# bedtools genomecov already reports per-contig zero/non-zero depth runs for the
+# entire reference in one invocation, so the whole loop collapses into a single
+# sort + one genomecov + one awk aggregation. No GNU parallel dependency and no
+# temporary file per genome.
+################################################################################
+coverage_table() {
+    local bed_file=$1
+    local out_file=$2
+    local header=$3
+
+    # genomecov needs the BED sorted in the same chromosome order as the genome
+    # file, and -bga reports zero-coverage intervals too.
+    # -k must cover all three columns: `sort -u` compares only the key fields,
+    # so -k1,1 -k2,2n alone would discard intervals sharing chrom+start but
+    # differing in end.
+    LC_ALL=C sort -k1,1 -k2,2n -k3,3n -u ${SORT_OPTS} "${bed_file}" \
+        > "${bed_file}.sorted"
+
+    bedtools genomecov -i "${bed_file}.sorted" -g "${NINJA_GENOMES}" -bga \
+        > "${bed_file}.bedg"
+
+    awk -v OFS='\t' -v header="${header}" '
+        NR == FNR { order[++n] = $1; want[$1] = 1; next }
+        {
+            genome = $1
+            sub(/_Node.*/, "", genome)
+            if (!(genome in want)) next
+            span = $3 - $2
+            if ($4 > 0) {
+                nonzero[genome] += span
+                total[genome]   += $4 * span
+            } else {
+                zero[genome] += span
+            }
+        }
+        END {
+            print header
+            for (i = 1; i <= n; i++) {
+                g = order[i]
+                nz = nonzero[g] + 0
+                span = nz + zero[g]
+                pct   = (span > 0) ? (nz / span) * 100 : 0
+                depth = (nz > 0)   ? total[g] / nz     : 0
+                printf "%s\t%.4f\t%.4f\t%d\n", g, pct, depth, nz
+            }
+        }
+    ' "${GENOME_LIST}" "${bed_file}.bedg" > "${out_file}"
+
+    rm -f "${bed_file}.sorted" "${bed_file}.bedg"
+}
 
 # --- SINGULAR COVERAGE PROCESSING ---
 echo "=== Compute Singular coverage and depth ==="
 s="singular"
-samtools sort -@ ${coreN} ${singular_bam} > ${SAMPLE_NAME}.singular_sorted.bam
+samtools sort -@ ${coreNum} -m ${sortMemMb}M -o ${SAMPLE_NAME}.singular_sorted.bam ${singular_bam}
+samtools index -@ ${coreNum} ${SAMPLE_NAME}.singular_sorted.bam
 bedtools bamtobed -i ${SAMPLE_NAME}.singular_sorted.bam | cut -f1,2,3 > ${SAMPLE_NAME}.${s}.bed
-samtools index ${SAMPLE_NAME}.singular_sorted.bam
-printf "Strain_Name\tSingular_Coverage\tSingular_Depth\tSingular_Bases\n" > ${s}_summary_depth.tsv
 
-echo "Processing singular genomes in parallel using ${coreN} cores..."
-
-# Check if GNU parallel is available, fallback to xargs if not
-if command -v parallel >/dev/null 2>&1; then
-    # Use GNU parallel
-    cat DBGenomeNameList.txt | parallel -j ${coreN} --bar calculate_coverage_for_genome {} ${SAMPLE_NAME}.${s}.bed Ninja.genomes ${s} >> ${s}_summary_depth.tsv
-else
-    echo "GNU parallel not found, using xargs with background processes..."
-    # Fallback to xargs with parallel processing
-    cat DBGenomeNameList.txt | xargs -n 1 -P ${coreN} -I {} bash -c 'calculate_coverage_for_genome "$@"' _ {} ${SAMPLE_NAME}.${s}.bed Ninja.genomes ${s} >> ${s}_summary_depth.tsv
-fi
+coverage_table "${SAMPLE_NAME}.${s}.bed" "${s}_summary_depth.tsv" \
+    "$(printf 'Strain_Name\tSingular_Coverage\tSingular_Depth\tSingular_Bases')"
 
 # Merge singular results
 merge_abundance_coverage_table.py ${SAMPLE_NAME} ${in_abundance} ${s}_summary_depth.tsv
@@ -126,28 +134,15 @@ merge_abundance_coverage_table.py ${SAMPLE_NAME} ${in_abundance} ${s}_summary_de
 # --- ESCROW COVERAGE PROCESSING ---
 echo "=== Compute Escrow coverage and depth ==="
 s="escrow"
-samtools sort -@ ${coreN} ${escrow_bam} > ${SAMPLE_NAME}.escrow_sorted.bam
-bedtools bamtobed -i ${NINJA_OUTPUT}/${SAMPLE_NAME}.escrow_sorted.bam | cut -f1,2,3 > ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed
-samtools index ${NINJA_OUTPUT}/${SAMPLE_NAME}.escrow_sorted.bam
-printf "Strain_Name\tEscrow_Coverage\tEscrow_Depth\tEscorw_Bases\n" > ${NINJA_OUTPUT}/${s}_summary_depth.tsv
+samtools sort -@ ${coreNum} -m ${sortMemMb}M -o ${SAMPLE_NAME}.escrow_sorted.bam ${escrow_bam}
+samtools index -@ ${coreNum} ${SAMPLE_NAME}.escrow_sorted.bam
+bedtools bamtobed -i ${SAMPLE_NAME}.escrow_sorted.bam | cut -f1,2,3 > ${SAMPLE_NAME}.${s}.bed
 
-echo "Processing escrow genomes in parallel using ${coreN} cores..."
-
-# Check if GNU parallel is available, fallback to xargs if not
-if command -v parallel >/dev/null 2>&1; then
-    # Use GNU parallel
-    cat ${GENOME_COV_OUTPUT}/DBGenomeNameList.txt | parallel -j ${coreN} --bar calculate_coverage_for_genome {} ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed ${GENOME_COV_OUTPUT}/Ninja.genomes ${s} >> ${NINJA_OUTPUT}/${s}_summary_depth.tsv
-else
-    echo "GNU parallel not found, using xargs with background processes..."
-    # Fallback to xargs with parallel processing
-    cat ${GENOME_COV_OUTPUT}/DBGenomeNameList.txt | xargs -n 1 -P ${coreN} -I {} bash -c 'calculate_coverage_for_genome "$@"' _ {} ${NINJA_OUTPUT}/${SAMPLE_NAME}.${s}.bed ${GENOME_COV_OUTPUT}/Ninja.genomes ${s} >> ${NINJA_OUTPUT}/${s}_summary_depth.tsv
-fi
+coverage_table "${SAMPLE_NAME}.${s}.bed" "${s}_summary_depth.tsv" \
+    "$(printf 'Strain_Name\tEscrow_Coverage\tEscrow_Depth\tEscrow_Bases')"
 
 # Merge escrow results with previous abundance data
-merge_abundance_coverage_table.py ${SAMPLE_NAME} ${SAMPLE_NAME}.ninjaMap.abundance.csv ${NINJA_OUTPUT}/${s}_summary_depth.tsv
-
-# Clean up temporary files
-rm -f ${GENOME_COV_OUTPUT}/tmp.bed ${GENOME_COV_OUTPUT}/tmp.genome ${GENOME_COV_OUTPUT}/tmps.bedg 2>/dev/null || true
+merge_abundance_coverage_table.py ${SAMPLE_NAME} ${SAMPLE_NAME}.ninjaMap.abundance.csv ${s}_summary_depth.tsv
 
 echo "=== Coverage Processing Complete ==="
 echo "Results saved in: ${SAMPLE_NAME}.ninjaMap.abundance.csv"

@@ -11,7 +11,18 @@ library(zip)
 library(foreach)
 library(waffle)
 library(ggplot2)
-source("/work/aggregate_data_util_functions.R")
+# Load the helper functions shipped next to this script in the pipeline's bin/
+# (Nextflow puts bin/ on PATH). The container's own /work copy is an older
+# S3-only version, so it is used only as a fallback.
+local({
+  file_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+  util <- if (length(file_arg)) {
+    file.path(dirname(normalizePath(sub("^--file=", "", file_arg[1]))), "aggregate_data_util_functions.R")
+  } else ""
+  if (!file.exists(util)) util <- "/work/aggregate_data_util_functions.R"
+  message("Sourcing ", util)
+  source(util)
+})
 pdf(NULL)
 
 args <- commandArgs(trailingOnly = TRUE)

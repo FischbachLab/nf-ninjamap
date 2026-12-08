@@ -31,7 +31,8 @@ with open(csv_file, newline='') as f:
 
 # Write output as CSV
 with open(output_file, "w", newline='') as f:
-    writer = csv.writer(f)
+    # csv.writer defaults to CRLF; historical outputs use LF.
+    writer = csv.writer(f, lineterminator='\n')
     writer.writerows(merged_data)
 
 
@@ -58,7 +59,8 @@ for b_row, a_row in zip(b_data, a_data):
 
 # Write output as CSV
 with open(output_file, "w", newline='') as f:
-    writer = csv.writer(f)
+    # csv.writer defaults to CRLF; historical outputs use LF.
+    writer = csv.writer(f, lineterminator='\n')
     writer.writerows(merged_data)
 
 print(f"Merged file written to {output_file}")
