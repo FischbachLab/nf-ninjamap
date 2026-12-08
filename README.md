@@ -1,8 +1,8 @@
 # ninjaMap
 
-**Accurate strain-level abundance profiling for defined microbial communities.**
+## **Accurate strain-level abundance profiling for defined microbial communities.**
 
-*ninjaMap pipeline 2.0 — a complete restructure of the original ninjaMap workflow.*
+## *ninjaMap pipeline 2.0 — a complete restructure of the original ninjaMap workflow.*
 
 ninjaMap aligns short reads against a defined-community reference, then assigns
 each read pair to a strain by a voting scheme: a pair that maps uniquely to one
@@ -10,7 +10,7 @@ genome is *singular*, a pair that maps equally well to several is held in
 *escrow* and distributed in proportion to the singular evidence. The result is a
 per-strain read fraction, coverage and depth.
 
-→ **[Workflow diagram](workflow.md)** · **[What changed in this revision](OPTIMIZATIONS.md)** · **[Validation](validation/README.md)**
+→ **[Workflow diagram](workflow.md)** · **[What changed in this revision](OPTIMIZATIONS.md)** <!--· **[Validation](validation/README.md)** -->
 
 ---
 
