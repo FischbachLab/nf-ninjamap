@@ -94,7 +94,7 @@ aws batch submit-job \
     --job-name nf-ninjamap \
     --job-queue priority-maf-pipelines \
     --job-definition nextflow-production \
-    --container-overrides command="s3://nextflow-pipelines/nf-ninjamap4, \
+    --container-overrides command="FischbachLab/nf-ninjamap \
 "--seedfile", "s3://genomics-workflow-core/Results/Ninjamap/project/example.seedfile.csv", \
 "--project", "my_project", \
 "--db", "HCom2_20221117", \
@@ -112,7 +112,7 @@ recomputing it.
 > torn into separate tokens, Nextflow keeps only the first and silently ignores
 > the rest — the job succeeds with a partial result and no error. If you need a
 > comma inside a value, submit JSON instead:
-> `--container-overrides '{"command":["s3://nextflow-pipelines/nf-ninjamap4","--db","a,b"]}'`
+> `--container-overrides '{"command":["FischbachLab/nf-ninjamap","--db","a,b"]}'`
 
 ### AWS Batch — parameters from a file
 
@@ -134,7 +134,7 @@ aws batch submit-job \
     --job-name nf-ninjamap-MITI \
     --job-queue priority-maf-pipelines \
     --job-definition nextflow-production \
-    --container-overrides command="s3://nextflow-pipelines/nf-ninjamap4, \
+    --container-overrides command="FischbachLab/nf-ninjamap, \
 "-params-file", "s3://genomics-workflow-core/Results/Ninjamap/parameters/example_parameters.json" "
 ```
 
@@ -348,6 +348,6 @@ Expect the run time to roughly double.
 | `assets/` | [`example_parameters.json`](assets/example_parameters.json), a template for `-params-file` |
 | `data/` | Small paired-end test dataset, 702 read pairs |
 | `docker_files/` | Container build |
-| `validation/` | Tier 1 local tests and the AWS Batch comparison against `nf-ninjamap3` |
+<!--| `validation/` | Tier 1 local tests and the AWS Batch comparison against `nf-ninjamap3` | -->
 | [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md) | Every change from `nf-ninjamap3`, with the behaviour it replaces |
 | [`workflow.md`](workflow.md) | Workflow diagram |
