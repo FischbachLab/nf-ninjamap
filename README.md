@@ -27,9 +27,9 @@ where `nf-ninjamap` was quietly producing wrong numbers. The short version:
 
 | | |
 |---|---|
-| **Raw FASTQ no longer re-staged** | `nf-ninjamap3` downloaded and decompressed the untrimmed reads a second time in the alignment step, to recover a read count it had already computed |
+| **Raw FASTQ no longer re-staged** | `nf-ninjamap` downloaded and decompressed the untrimmed reads a second time in the alignment step, to recover a read count it had already computed |
 | **Threads match the reservation** | Scripts sized themselves from `/proc/cpuinfo`, which inside an AWS Batch container reports the whole host — an 8-vCPU task could launch 64 workers |
-| **`-resume` works** | `nf-ninjamap3` set `cache = false`, forcing a full recompute of every sample on every restart |
+| **`-resume` works** | `nf-ninjamap` set `cache = false`, forcing a full recompute of every sample on every restart |
 | **Retries are selective** | Only exit codes a retry can actually fix (OOM-kill, Spot reclaim, S3 reset). A deterministic failure now fails once instead of three times |
 | **Shared work done once** | Reference indexing and the contig→genome tables are built per run, not per sample |
 | **Correctness fixes** | Latent defects closed. See the Correctness fixes section of [OPTIMIZATIONS.md](OPTIMIZATIONS.md) |
@@ -47,7 +47,7 @@ database's results do change. HCom2, HCom1, 5strains and all MITI and SC
 databases are unaffected. [OPTIMIZATIONS.md](OPTIMIZATIONS.md) gives the
 measured exposure of each defect.
 
-`nf-ninjamap3` is untouched and remains the reference implementation.
+`nf-ninjamap` is untouched and remains the reference implementation.
 
 ---
 -->
@@ -348,6 +348,6 @@ Expect the run time to roughly double.
 | `assets/` | [`example_parameters.json`](assets/example_parameters.json), a template for `-params-file` |
 | `data/` | Small paired-end test dataset, 702 read pairs |
 | `docker_files/` | Container build |
-<!--| `validation/` | Tier 1 local tests and the AWS Batch comparison against `nf-ninjamap3` | -->
-| [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md) | Every change from `nf-ninjamap3`, with the behaviour it replaces |
+| [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md) | Every change from `nf-ninjamap`, with the behaviour it replaces |
 | [`workflow.md`](workflow.md) | Workflow diagram |
+<!--| `validation/` | Tier 1 local tests and the AWS Batch comparison against `nf-ninjamap3` | -->
