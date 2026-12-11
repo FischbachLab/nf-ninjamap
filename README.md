@@ -21,6 +21,9 @@ science is unchanged — the voting algorithm, the database format and the outpu
 schema are all the same, and it reproduces `nf-ninjamap`'s published abundance
 tables exactly on the verification sample.
 
+* Speed: the 2.0 version of ninjaMap voting algorithm is 1.7–2.1× faster on the tested dataset and at every CPU count.
+* Memory: the 2.0 version of ninjaMap voting algorithm uses 3.6–3.8× less peak memory, a saving of 73–74%.
+
 <!--
 What changed is how much the pipeline costs to run, plus a handful of places
 where `nf-ninjamap` was quietly producing wrong numbers. The short version:
